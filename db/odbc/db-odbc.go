@@ -42,18 +42,8 @@ func ConnectToODBC(cfg OdbcConfig, logger Logger) (*sqlx.DB, error) {
 
 	if cfg.DSN != "" || cfg.Driver != "" {
 
-		// use the DSN if set in the env, otherwise build the dsn string...
-		var dsn string
-		if cfg.DSN != "" {
-			dsn = "DSN=" + cfg.DSN
-		} else {
-			// format...
-			// "DRIVER={driver};SYSTEM=system;UID=uid;PWD=pwd"
-			dsn = fmt.Sprintf("DRIVER={%s};SYSTEM=%s;UID=%s;PWD=%s",
-				cfg.Driver, cfg.System, cfg.Uid, cfg.Pwd)
-		}
-
-		logger.Debug(dsn)
+		dsn, logged := buildDSN(cfg)
+		logger.Debug(logged)
 		var err error
 		db, err = sqlx.Open("odbc", dsn)
 		if err != nil {
@@ -81,4 +71,16 @@ func ConnectToODBC(cfg OdbcConfig, logger Logger) (*sqlx.DB, error) {
 	}
 
 	return db, nil
+}
+
+// buildDSN returns the connection string and a copy that is safe to log, with
+// the password masked. A named DSN is used as is (its password lives in
+// odbc.ini); otherwise "DRIVER={driver};SYSTEM=system;UID=uid;PWD=pwd" is built.
+func buildDSN(cfg OdbcConfig) (dsn, logged string) {
+	if cfg.DSN != "" {
+		dsn = "DSN=" + cfg.DSN
+		return dsn, dsn
+	}
+	base := fmt.Sprintf("DRIVER={%s};SYSTEM=%s;UID=%s;PWD=", cfg.Driver, cfg.System, cfg.Uid)
+	return base + cfg.Pwd, base + "****"
 }
