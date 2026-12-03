@@ -15,6 +15,11 @@ type MySQLConfig struct {
 	User   string
 	Pwd    string
 	DB     string
+
+	// Pool sizes; 0 keeps the defaults (25 open, 10 idle). Services set them
+	// from MYSQL_MAX_OPEN_CONNS / MYSQL_MAX_IDLE_CONNS.
+	MaxOpenConns int
+	MaxIdleConns int
 }
 
 // Initializes a MySQL database connection
@@ -33,8 +38,10 @@ func ConnectToMySQL(cfg MySQLConfig, logger Logger) (*sqlx.DB, error) {
 			dsn = cfg.DSN
 		} else {
 			// format...
-			// user:pwd@tcp(server:port)/db?parseTime=true&loc=UTC&time_zone=%27%2B00%3A00%27
-			dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&time_zone=%%27%%2B00%%3A00%%27",
+			// user:pwd@tcp(server:port)/db?parseTime=true&interpolateParams=true&loc=UTC&time_zone=%27%2B00%3A00%27
+			// interpolateParams sends a query with args as one round trip instead of
+			// prepare + execute + close (three); the driver escapes the values.
+			dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&interpolateParams=true&loc=UTC&time_zone=%%27%%2B00%%3A00%%27",
 				cfg.User, cfg.Pwd, cfg.Server, cfg.Port, cfg.DB)
 		}
 
@@ -49,10 +56,10 @@ func ConnectToMySQL(cfg MySQLConfig, logger Logger) (*sqlx.DB, error) {
 
 		// Configure connection pool settings
 		// Maximum number of open connections to the database
-		db.SetMaxOpenConns(25)
+		db.SetMaxOpenConns(orDefault(cfg.MaxOpenConns, 25))
 
 		// Maximum number of idle connections in the pool
-		db.SetMaxIdleConns(10)
+		db.SetMaxIdleConns(orDefault(cfg.MaxIdleConns, 10))
 
 		// Maximum lifetime of a connection (helps with load balancers and connection recycling)
 		db.SetConnMaxLifetime(5 * time.Minute)
@@ -73,6 +80,14 @@ func ConnectToMySQL(cfg MySQLConfig, logger Logger) (*sqlx.DB, error) {
 
 	return db, nil
 
+}
+
+// orDefault returns n, or def when n is not set (0 or less).
+func orDefault(n, def int) int {
+	if n > 0 {
+		return n
+	}
+	return def
 }
 
 // redactDSN masks the password so the DSN is safe to log. An unparseable DSN

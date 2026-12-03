@@ -147,6 +147,35 @@ There are functions for MySQL and ODBC connections.  These functions use the fol
 Also, there are helper types for DB2 database access that integrate with `sqlx` for easy reading and writing to the
 database — see [DB2 Column Types](#db2-column-types) below.
 
+#### MySQL connection settings
+
+`ConnectToMySQL` takes an `appkit.MySQLConfig`:
+
+| Field | Service env var (by convention) | Default | What it does |
+|---|---|---|---|
+| `Server`, `Port`, `User`, `Pwd`, `DB` | `MYSQL_SERVER`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PWD`, `MYSQL_DB` | port 3306 | Used to build the DSN |
+| `DSN` | `MYSQL_DSN` | | A full DSN, used as is in place of the fields above |
+| `MaxOpenConns` | `MYSQL_MAX_OPEN_CONNS` | 25 | Most connections the pool opens to MySQL |
+| `MaxIdleConns` | `MYSQL_MAX_IDLE_CONNS` | 10 | Most idle connections the pool keeps |
+
+- **Defaults:** `MaxOpenConns` and `MaxIdleConns` set to 0 or less use the default. If idle is higher than open, `database/sql` lowers it to the open limit.
+- **Sizing:** every replica of every service gets its own pool, so the sum of all their `MYSQL_MAX_OPEN_CONNS` must fit under the server's `max_connections`.
+- **Pool lifetimes:** connections are recycled after 5 minutes, and closed after 1 minute idle.
+
+The DSN built from the fields is:
+
+```
+user:pwd@tcp(server:port)/db?parseTime=true&interpolateParams=true&loc=UTC&time_zone=%27%2B00%3A00%27
+```
+
+- **`parseTime=true&loc=UTC`** scans DATETIME/TIMESTAMP columns into `time.Time` in UTC.
+- **`time_zone='+00:00'`** sets every session to UTC, so `NOW()` and `TIMESTAMP` columns agree with Go.
+- **`interpolateParams=true`** sends a query with `?` args as one statement, with the values escaped by the driver.
+  - **Without it:** the driver does a server-side prepare, execute and close: three round trips, and MySQL often parses the query twice.
+  - **Side effect:** queries now show up in `performance_schema`'s statement digests.
+  - **Limit:** it can't be used with the multibyte charsets big5, cp932, gb2312, gbk or sjis. utf8mb4 is fine.
+- **Custom `DSN`:** a DSN you pass in gets none of these. Add them yourself if you want them.
+
 #### Usage
 
 `base-repo.go` has generic functions to interact with a db.  
@@ -454,6 +483,8 @@ func main() {
 		User:   cfg.MySQLUser,
 		Pwd:    cfg.MySQLPwd,
 		DB:     cfg.MySQLDb,
+		MaxOpenConns: cfg.MySQLMaxOpenConns,
+		MaxIdleConns: cfg.MySQLMaxIdleConns,
 	}, logger)
 
 	if mysqlErr != nil {
@@ -508,6 +539,8 @@ type AppConfig struct {
     MySQLUser           string      `env:"MYSQL_USER" default:""`
     MySQLPwd            string      `env:"MYSQL_PWD" default:"" log:"secret"`
     MySQLDb             string      `env:"MYSQL_DB" default:""`
+    MySQLMaxOpenConns   int         `env:"MYSQL_MAX_OPEN_CONNS" default:"0"` // 0 = appkit default (25)
+    MySQLMaxIdleConns   int         `env:"MYSQL_MAX_IDLE_CONNS" default:"0"` // 0 = appkit default (10)
 }
 
 // defined errors for application
